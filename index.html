@@ -270,6 +270,7 @@ textarea.inp{min-height:74px;resize:none}
    ========================================================================== */
 
 const KEY = "gym.v1";
+const AKEY = KEY + ".auto";   // rolling post-workout restore point
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
 const $  = s => document.querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c =>
@@ -349,15 +350,15 @@ function idbOpen() {
     } catch (e) { res(null); }
   });
 }
-async function idbPut(json) {
+async function idbPut(json, k) {
   const db = await idbOpen(); if (!db) return;
-  try { db.transaction("kv", "readwrite").objectStore("kv").put(json, KEY); } catch (e) {}
+  try { db.transaction("kv", "readwrite").objectStore("kv").put(json, k || KEY); } catch (e) {}
 }
-async function idbGet() {
+async function idbGet(k) {
   const db = await idbOpen(); if (!db) return null;
   return new Promise(res => {
     try {
-      const r = db.transaction("kv", "readonly").objectStore("kv").get(KEY);
+      const r = db.transaction("kv", "readonly").objectStore("kv").get(k || KEY);
       r.onsuccess = () => res(r.result || null);
       r.onerror = () => res(null);
     } catch (e) { res(null); }
@@ -377,6 +378,22 @@ async function recover() {
     save(true); render();
     toast("Recovered " + d.sessions.length + " workout" + (d.sessions.length !== 1 ? "s" : "") + " from the backup store.");
   } catch (e) {}
+}
+
+/* After each finished workout we drop a single rolling restore point: a full
+   snapshot kept in one slot (localStorage + IndexedDB), overwritten every time
+   so it never piles up. It is an in-app undo, not an off-device backup. */
+function autoBackup() {
+  try {
+    const last = DB.sessions[DB.sessions.length - 1];
+    const snap = JSON.stringify({ at: Date.now(), name: last ? last.name : "", date: todayKey(), data: DB });
+    try { localStorage.setItem(AKEY, snap); } catch (e) {}
+    idbPut(snap, AKEY);
+  } catch (e) {}
+}
+function autoMeta() {
+  try { const o = JSON.parse(localStorage.getItem(AKEY)); return (o && o.data && o.data.sessions) ? o : null; }
+  catch (e) { return null; }
 }
 
 /* ---------- helpers ---------- */
@@ -1477,7 +1494,9 @@ const A = {
       a.blocks.forEach(b => b.exs.forEach(e => { const x = exOf(e.exId); if (x && e.note != null) x.note = e.note; }));
     }
     DB.active = null; stopRest(); syncWake();
-    save(true); closeSheet(); S.tab = "train"; render();
+    save(true);
+    if (kept.length) autoBackup();
+    closeSheet(); S.tab = "train"; render();
   },
   discard(){
     confirmSheet("Discard this workout?", "Nothing from it will be saved.", "Discard it",
@@ -1663,13 +1682,33 @@ const A = {
         <span class="chip ${DB.prefs.sound ? "on" : ""}">${DB.prefs.sound ? "On" : "Off"}</span></div>
       <div class="pickrow" data-a="defRest"><div class="grow">Default rest for new exercises</div>
         <span class="chip">${mmss(DB.prefs.rest)}</span></div>
-      <div class="sec">Backup</div>
+      <div class="sec">Safety net</div>
+      ${(() => { const m = autoMeta(); return `<div class="card small">
+        <div class="row"><div class="grow"><b>Auto-backup</b><br>
+        <span class="muted">${m
+          ? "Saved automatically after " + (m.name ? "“" + esc(m.name) + "”" : "your last workout") + ", " + fmtDate(m.date) + "."
+          : "Starts after your first finished workout. Overwrites itself each time, so it never clutters anything."}</span></div></div>
+        ${m ? `<button class="btn ghost" data-a="restoreAuto" style="margin-top:12px">Undo to that point</button>` : ""}
+        <div class="tiny muted" style="margin-top:9px">A rolling restore point on this phone — undoes an accidental erase or a bad edit. It cannot help if the phone itself is lost or wiped.</div></div>`; })()}
+      <div class="sec">Off-device backup</div>
       <button class="btn ghost2" data-a="export">Download backup file</button>
       <button class="btn ghost" data-a="copyBackup" style="margin-top:8px">Copy backup to clipboard</button>
-      <button class="btn ghost" data-a="import" style="margin-top:8px">Restore from backup…</button>
+      <button class="btn ghost" data-a="import" style="margin-top:8px">Restore from a file…</button>
       <input type="file" id="impfile" accept=".json,application/json" class="hide">
-      <div class="tiny muted" style="margin:10px 2px 0">Your data lives only on this iPhone. Back it up now and then — if you delete the app or clear Safari data, it is gone.</div>
+      <div class="tiny muted" style="margin:10px 2px 0">Save a file now and then (or email it to yourself). This is the only copy that survives losing the phone or clearing Safari data.</div>
       <button class="btn danger" data-a="wipe" style="margin-top:20px">Erase everything</button>`);
+  },
+  restoreAuto(){
+    const m = autoMeta();
+    if (!m) return toast("No auto-backup yet — finish a workout first.");
+    const cnt = (m.data.sessions || []).length;
+    confirmSheet("Undo to your last workout?",
+      "Puts everything back to right after " + (m.name ? "“" + m.name + "”" : "your last workout") + " on " + fmtDate(m.date) +
+      " — " + cnt + " workout" + (cnt !== 1 ? "s" : "") + ". Anything changed since is replaced.",
+      "Restore that point",
+      () => { DB = m.data; DB.prefs ||= { rest:90, sound:true, screenOn:true }; save(true); syncWake();
+              closeSheet(); S.tab = "train"; render(); toast("Restored to your last workout’s backup."); },
+      () => A.settings());
   },
   toggleScreen(){ DB.prefs.screenOn = (DB.prefs.screenOn === false); save(true); syncWake(); A.settings(); },
   toggleSound(){ DB.prefs.sound = !DB.prefs.sound; save(true); A.settings(); },
