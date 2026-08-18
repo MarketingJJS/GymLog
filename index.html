@@ -150,15 +150,40 @@ textarea.inp{min-height:74px;resize:none}
 
 /* ---------- rest overlay ---------- */
 #rest{position:fixed;left:12px;right:12px;bottom:calc(76px + var(--safe-b));z-index:60;overflow:hidden;
-  background:linear-gradient(180deg,#fff,#ededf2);color:#000;border-radius:20px;padding:13px 15px;
-  display:flex;align-items:center;gap:10px;box-shadow:var(--pop);animation:up .2s ease}
-#rest .cd{font-family:var(--mono);font-size:32px;font-weight:800;letter-spacing:-1.6px;min-width:82px;line-height:1}
-#rest .lb{font-family:var(--mono);font-size:9.5px;font-weight:800;letter-spacing:1.3px;text-transform:uppercase;
-  opacity:.5;margin-bottom:3px}
-#rest button{padding:10px 12px;border-radius:11px;background:rgba(0,0,0,.07);font-weight:700;font-size:13px}
-#rest .bar{position:absolute;left:0;bottom:0;height:3px;background:#000;opacity:.22;transition:width .25s linear}
-#rest.soon .cd{animation:blink 1s steps(2,end) infinite}
-@keyframes blink{50%{opacity:.35}}
+  background:linear-gradient(180deg,#fff,#ededf2);color:#000;border-radius:22px;padding:16px 16px 15px;
+  display:flex;flex-direction:column;gap:12px;box-shadow:var(--pop);animation:up .2s ease}
+#rest .rtop{display:flex;align-items:flex-end;gap:12px}
+#rest .lb{font-family:var(--mono);font-size:10px;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;opacity:.5}
+#rest .cd{font-family:var(--mono);font-size:62px;font-weight:800;letter-spacing:-3px;line-height:.86;margin-top:2px}
+#rest .rnext{background:rgba(0,0,0,.06);border-radius:14px;padding:11px 13px;display:flex;align-items:center;gap:12px}
+#rest .rnext .nx{font-family:var(--mono);font-size:9px;font-weight:800;letter-spacing:1.3px;text-transform:uppercase;opacity:.45}
+#rest .rnext .nm{font-weight:800;font-size:16px;letter-spacing:-.3px;line-height:1.15;margin-top:2px}
+#rest .rnext .tg{font-family:var(--mono);font-size:19px;font-weight:800;letter-spacing:-.7px;white-space:nowrap}
+#rest .rbtns{display:flex;gap:9px}
+#rest .rbtns button{flex:1;padding:13px 10px;border-radius:12px;background:rgba(0,0,0,.07);font-weight:700;font-size:14px}
+#rest .rbtns .skip{background:#000;color:#fff}
+#rest .bar{position:absolute;left:0;bottom:0;height:4px;background:#000;opacity:.16;transition:width .25s linear}
+#rest.soon .cd{animation:blink .8s steps(2,end) infinite}
+@keyframes blink{50%{opacity:.32}}
+
+/* ---------- overview: heatmap + muscle balance ---------- */
+.ovhead{display:flex;gap:10px;margin-bottom:16px}
+.ovhead .stat{flex:1}
+.hm-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+.hm{display:inline-flex;gap:3px;padding-top:2px}
+.hm-col{display:flex;flex-direction:column;gap:3px}
+.hm-cell{width:13px;height:13px;border-radius:3px;background:var(--card2)}
+.hm-legend{display:flex;align-items:center;gap:6px;justify-content:flex-end;margin-top:10px;
+  font-family:var(--mono);font-size:10px;font-weight:700;color:var(--dim2)}
+.hm-legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.bal{display:flex;flex-direction:column;gap:15px}
+.bal-top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;gap:10px}
+.bal-nm{font-weight:700}
+.bal-mt{font-family:var(--mono);font-size:11.5px;color:var(--dim);white-space:nowrap}
+.bal-tk{height:10px;border-radius:5px;background:var(--card2);overflow:hidden}
+.bal-fl{height:100%;background:#fff;border-radius:5px;min-width:3px;transition:width .3s ease}
+.bal-row.stale .bal-fl{background:var(--dim2)}
+.bal-row.stale .bal-nm{color:var(--dim)}
 
 /* ---------- modal ---------- */
 #modal{position:fixed;inset:0;z-index:80;display:none;align-items:flex-end;justify-content:center;
@@ -211,7 +236,7 @@ textarea.inp{min-height:74px;resize:none}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(84px + var(--safe-b));z-index:90;
   background:var(--card2);border:1px solid var(--line2);border-radius:15px;padding:14px 16px;
   font-size:14.5px;line-height:1.4;box-shadow:var(--pop);animation:up .2s ease}
-#toast.up{bottom:calc(154px + var(--safe-b))}
+#toast.up{bottom:calc(300px + var(--safe-b))}
 </style>
 </head>
 <body>
@@ -280,7 +305,7 @@ function seed() {
     E("Stationary Bike","Cardio",0,"cardio"), E("Rowing Machine","Cardio",0,"cardio"),
     E("Stairmaster","Cardio",0,"cardio")
   ];
-  return { v:1, cats, ex, plans: [], sessions: [], active: null, prefs: { rest: 90, sound: true } };
+  return { v:1, cats, ex, plans: [], sessions: [], active: null, prefs: { rest: 90, sound: true, screenOn: true } };
 }
 
 /* ---------- storage ----------
@@ -293,7 +318,7 @@ function load() {
     const raw = localStorage.getItem(KEY);
     if (!raw) { const d = seed(); localStorage.setItem(KEY, JSON.stringify(d)); return d; }
     const d = JSON.parse(raw);
-    d.cats ||= []; d.ex ||= []; d.plans ||= []; d.sessions ||= []; d.prefs ||= { rest:90, sound:true };
+    d.cats ||= []; d.ex ||= []; d.plans ||= []; d.sessions ||= []; d.prefs ||= { rest:90, sound:true, screenOn:true };
     return d;
   } catch (e) { memOnly = true; return seed(); }
 }
@@ -347,14 +372,14 @@ async function recover() {
   try {
     const d = JSON.parse(raw);
     if (!d || !d.sessions || (!d.sessions.length && !d.plans.length)) return;
-    DB = d; DB.prefs ||= { rest:90, sound:true };
+    DB = d; DB.prefs ||= { rest:90, sound:true, screenOn:true };
     save(true); render();
     toast("Recovered " + d.sessions.length + " workout" + (d.sessions.length !== 1 ? "s" : "") + " from the backup store.");
   } catch (e) {}
 }
 
 /* ---------- helpers ---------- */
-const S = { tab:"train", progTab:"exercise", progEx:null, progMetric:"top", month:null, editPlan:null };
+const S = { tab:"train", progTab:"overview", progEx:null, progMetric:"top", month:null, editPlan:null };
 const cat  = id => DB.cats.find(c => c.id === id);
 const exOf = id => DB.ex.find(e => e.id === id);
 const exName = id => (exOf(id) || {}).name || "Deleted exercise";
@@ -406,6 +431,7 @@ function render() {
     S.tab === "ex" ? DB.ex.length + " exercises" :
     S.tab === "plans" ? DB.plans.length + " saved" : DB.sessions.length + " workouts";
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === S.tab));
+  const _hm = $(".hm-wrap"); if (_hm) _hm.scrollLeft = _hm.scrollWidth;
   if (memOnly && !$("#memwarn")) {
     const d = document.createElement("div");
     d.id = "memwarn"; d.className = "card small";
@@ -482,6 +508,7 @@ function vSession() {
 
   const working = a.blocks.some(b => !b.warm && b.exs.some(e => e.sets.some(s => s.done)));
   const nowIdx = a.blocks.findIndex(b => !blockDone(b) && !(b.warm && working));
+  const incompleteN = a.blocks.filter(b => !b.warm && !blockDone(b)).length;
   NOW_BLK = a.blocks.findIndex(b => !b.warm && !blockDone(b));
   a.blocks.forEach((b, bi) => {
     const total = b.exs.reduce((x,e) => x + e.sets.length, 0);
@@ -500,7 +527,8 @@ function vSession() {
               ? `<button class="chip" data-a="warmAgain" data-b="${bi}">▶ Restart timer</button>
                  <button class="chip" data-a="warmup">Change ✎</button>`
               : `<button class="chip" data-a="setRest" data-b="${bi}">Rest ${b.rest ? mmss(b.rest) : "off"} ✎</button>
-                 <span class="chip">${done}/${total} sets</span>`}
+                 <span class="chip">${done}/${total} sets</span>
+                 ${!complete && incompleteN > 1 ? `<button class="chip" data-a="doLater" data-b="${bi}">Do later ↓</button>` : ""}`}
             ${b.exs.filter(e => e.effort).map(e => `<span class="chip">Effort ${e.effort}/10</span>`).join("")}
           </div>
         </div>
@@ -686,10 +714,103 @@ function vPlanEdit() {
 
 /* ---------- PROGRESS ---------- */
 function vProgress() {
-  let h = `<div class="seg">
-    <button class="${S.progTab === "exercise" ? "on" : ""}" data-a="ptab" data-v="exercise">Per exercise</button>
-    <button class="${S.progTab === "history" ? "on" : ""}" data-a="ptab" data-v="history">History</button></div>`;
-  return h + (S.progTab === "history" ? vHistory() : vProgEx());
+  const tabs = [["overview","Overview"],["exercise","Per exercise"],["history","History"]];
+  let h = `<div class="seg">${tabs.map(t =>
+    `<button class="${S.progTab === t[0] ? "on" : ""}" data-a="ptab" data-v="${t[0]}">${t[1]}</button>`).join("")}</div>`;
+  return h + (S.progTab === "history" ? vHistory() : S.progTab === "exercise" ? vProgEx() : vOverview());
+}
+
+/* ---------- Overview: consistency heatmap + muscle balance ---------- */
+function dayDiff(k) {
+  const [y,m,d] = k.split("-").map(Number);
+  const then = new Date(y, m-1, d); then.setHours(0,0,0,0);
+  const now = new Date(); now.setHours(0,0,0,0);
+  return Math.round((now - then) / 86400000);
+}
+function vOverview() {
+  if (!DB.sessions.length)
+    return `<div class="empty"><b>No workouts yet</b>Log a few sessions and this becomes your at-a-glance view: how consistent you've been, and which muscles need attention.</div>`;
+
+  const setsByDay = {};
+  DB.sessions.forEach(s => {
+    let c = 0;
+    s.blocks.forEach(b => { if (!b.warm) b.exs.forEach(e => c += e.sets.length); });
+    setsByDay[s.date] = (setsByDay[s.date] || 0) + c;
+  });
+
+  const workoutDays = new Set(Object.keys(setsByDay).filter(k => setsByDay[k] > 0));
+  const now = new Date(); now.setHours(0,0,0,0);
+  const monday = d => { const x = new Date(d); const wd = (x.getDay()+6)%7; x.setDate(x.getDate()-wd); x.setHours(0,0,0,0); return x; };
+  const thisMon = monday(now);
+  const weekHas = ws => { for (let i=0;i<7;i++){ const dd=new Date(ws); dd.setDate(dd.getDate()+i); if (workoutDays.has(dkey(dd))) return true; } return false; };
+  let streak = 0;
+  for (let w = 0; w < 260; w++) {
+    const ws = new Date(thisMon); ws.setDate(ws.getDate() - w*7);
+    if (weekHas(ws)) streak++;
+    else if (w === 0) continue;
+    else break;
+  }
+  const ym = todayKey().slice(0,7), yy = todayKey().slice(0,4);
+  const thisMonth = DB.sessions.filter(s => s.date.slice(0,7) === ym).length;
+  const thisYear  = DB.sessions.filter(s => s.date.slice(0,4) === yy).length;
+
+  let h = `<div class="ovhead">
+    <div class="stat"><div class="v">${streak}<small>wk</small></div><div class="k">Week streak</div>
+      <div class="d ${streak>0?"up":""}">${streak>0 ? "keep it going" : "start one today"}</div></div>
+    <div class="stat"><div class="v">${thisMonth}</div><div class="k">This month</div>
+      <div class="d">${thisYear} this year</div></div>
+  </div>`;
+
+  const maxSets = Math.max(1, ...Object.values(setsByDay));
+  const shade = c => c<=0 ? 0 : c>=maxSets*0.75 ? 4 : c>=maxSets*0.5 ? 3 : c>=maxSets*0.25 ? 2 : 1;
+  const COLS = ["var(--card2)","rgba(255,255,255,.20)","rgba(255,255,255,.40)","rgba(255,255,255,.66)","#fff"];
+  let cells = "";
+  for (let w = 52; w >= 0; w--) {
+    const ws = new Date(thisMon); ws.setDate(ws.getDate() - w*7);
+    let col = `<div class="hm-col">`;
+    for (let i=0;i<7;i++){
+      const dd = new Date(ws); dd.setDate(dd.getDate()+i);
+      if (dd > now) { col += `<div class="hm-cell" style="background:transparent"></div>`; continue; }
+      const k = dkey(dd), c = setsByDay[k]||0;
+      col += `<div class="hm-cell" style="background:${COLS[shade(c)]}"></div>`;
+    }
+    cells += col + `</div>`;
+  }
+  h += `<div class="sec">Consistency</div><div class="card">
+    <div class="hm-wrap"><div class="hm">${cells}</div></div>
+    <div class="hm-legend">Less ${COLS.map(c=>`<i style="background:${c}"></i>`).join("")} More</div>
+    <div class="tiny muted" style="margin-top:9px">Past 12 months · brighter = more sets that day</div></div>`;
+
+  const zoneSets = {}, zoneLast = {};
+  DB.sessions.forEach(s => {
+    s.blocks.forEach(b => {
+      if (b.warm) return;
+      b.exs.forEach(e => {
+        const cid = (exOf(e.exId)||{}).catId; if (!cid) return;
+        if (dayDiff(s.date) <= 30) zoneSets[cid] = (zoneSets[cid]||0) + e.sets.length;
+        if (!zoneLast[cid] || s.date > zoneLast[cid]) zoneLast[cid] = s.date;
+      });
+    });
+  });
+  const cats = DB.cats.slice().filter(c => zoneLast[c.id]);
+  if (cats.length) {
+    const maxZ = Math.max(1, ...cats.map(c => zoneSets[c.id]||0));
+    cats.sort((a,b)=>(zoneSets[b.id]||0)-(zoneSets[a.id]||0));
+    h += `<div class="sec">Muscle balance</div>
+      <div class="tiny muted" style="margin:-4px 2px 12px">Sets in the last 30 days · and when you last trained each</div>
+      <div class="card"><div class="bal">`;
+    cats.forEach(c => {
+      const c2 = zoneSets[c.id]||0, dd = dayDiff(zoneLast[c.id]);
+      const stale = dd >= 10;
+      const when = dd===0 ? "today" : dd===1 ? "yesterday" : dd+" days ago";
+      h += `<div class="bal-row ${stale?"stale":""}">
+        <div class="bal-top"><span class="bal-nm">${esc(c.name)}</span>
+          <span class="bal-mt">${c2} set${c2!==1?"s":""} · ${when}</span></div>
+        <div class="bal-tk"><div class="bal-fl" style="width:${Math.round((c2/maxZ)*100)}%"></div></div></div>`;
+    });
+    h += `</div></div>`;
+  }
+  return h;
 }
 
 function monthRef() {
@@ -936,53 +1057,112 @@ let MULTI = null;
    REST TIMER
    ========================================================================== */
 let REST = null, restT = null, AC = null, wake = null;
-function beep() {
+function beep(kind) {
   if (!DB.prefs.sound) return;
+  const warn = kind === "warn";
+  const seq = warn ? [[0, 720], [0.16, 720]] : [[0, 880], [0.22, 880], [0.44, 1180]];
   try {
     AC ||= new (window.AudioContext || window.webkitAudioContext)();
     if (AC.state === "suspended") AC.resume();
-    [0, 0.22, 0.44].forEach((t, i) => {
+    seq.forEach(([t, fr]) => {
       const o = AC.createOscillator(), g = AC.createGain();
-      o.type = "sine"; o.frequency.value = i === 2 ? 1180 : 880;
+      o.type = "sine"; o.frequency.value = fr;
       g.gain.setValueAtTime(0.0001, AC.currentTime + t);
-      g.gain.exponentialRampToValueAtTime(0.45, AC.currentTime + t + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, AC.currentTime + t + 0.18);
+      g.gain.exponentialRampToValueAtTime(warn ? 0.3 : 0.45, AC.currentTime + t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, AC.currentTime + t + 0.16);
       o.connect(g); g.connect(AC.destination);
-      o.start(AC.currentTime + t); o.stop(AC.currentTime + t + 0.2);
+      o.start(AC.currentTime + t); o.stop(AC.currentTime + t + 0.18);
     });
   } catch (e) {}
-  if (navigator.vibrate) navigator.vibrate([120, 90, 120, 90, 220]);
+  if (navigator.vibrate) navigator.vibrate(warn ? [90, 60, 90] : [120, 90, 120, 90, 220]);
 }
 function unlockAudio() {
   try { AC ||= new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === "suspended") AC.resume(); } catch (e) {}
 }
-function startRest(sec, label) {
+function startRest(sec, label, bi, warm) {
   if (!sec) return;
-  REST = { end: Date.now() + sec * 1000, total: sec, label: label || "Rest", fired: false };
+  REST = { end: Date.now() + sec * 1000, total: sec, label: label || "Rest",
+           fired: false, warned: false, bi: (typeof bi === "number" ? bi : -1), warm: !!warm };
   drawRest(); clearInterval(restT); restT = setInterval(drawRest, 200);
 }
 function stopRest() { REST = null; clearInterval(restT); $("#rest").classList.add("hide"); }
+/* the next incomplete set the lifter reaches -- anchored to the block they just
+   worked (fromBi), scanning that block first, then onward, then wrapping back */
+function restNextUp(fromBi) {
+  if (!DB.active) return null;
+  const bs = DB.active.blocks;
+  const start = (typeof fromBi === "number" && fromBi >= 0 && fromBi < bs.length) ? fromBi : 0;
+  const order = [];
+  for (let k = start; k < bs.length; k++) order.push(k);
+  for (let k = 0; k < start; k++) order.push(k);
+  for (const bi of order) {
+    const b = bs[bi];
+    if (b.warm) continue;
+    const rounds = Math.max(0, ...b.exs.map(e => e.sets.length));
+    for (let si = 0; si < rounds; si++)
+      for (const e of b.exs) {
+        const s = e.sets[si];
+        if (s && !s.done) {
+          const p = e.prev && e.prev[si];
+          return { name: exName(e.exId), card: isCardio(e.exId),
+                   w: s.w !== "" ? s.w : (p ? p.w : ""),
+                   r: s.r !== "" ? s.r : (p ? p.r : ""),
+                   round: b.type === "superset" ? si + 1 : 0 };
+        }
+      }
+  }
+  return null;
+}
 function drawRest() {
   const r = $("#rest");
   if (!REST) { r.classList.add("hide"); return; }
   const left = (REST.end - Date.now()) / 1000;
+  if (left > 0 && left <= 10 && !REST.warned) { REST.warned = true; beep("warn"); }
   if (left <= 0 && !REST.fired) { REST.fired = true; beep(); }
   if (left <= -5) { stopRest(); return; }
   const pct = Math.max(0, Math.min(1, left / REST.total)) * 100;
+  const nx = restNextUp(REST.bi);
+  const tgt = nx && (nx.w !== "" || nx.r !== "")
+    ? (nx.card
+        ? (nx.w === "" ? "–" : kg(num(nx.w))) + " min"
+        : (nx.w === "" ? "–" : kg(num(nx.w))) + " × " + (nx.r === "" ? "–" : num(nx.r)))
+    : "";
   r.classList.remove("hide");
   r.classList.toggle("soon", left > 0 && left <= 10);
-  r.innerHTML = `<div><div class="lb">${esc(REST.label)}</div><div class="cd">${left <= 0 ? "GO" : mmss(left)}</div></div>
-    <div class="grow"></div>
-    <button data-a="rest-" >−15</button><button data-a="rest+">+15</button>
-    <button data-a="restx" style="background:#000;color:#fff">Skip</button>
-    <div class="bar" style="width:${pct}%"></div>`;
+  r.innerHTML =
+    `<div class="rtop"><div class="grow"><div class="lb">${esc(REST.label)}</div>
+        <div class="cd">${left <= 0 ? "GO" : mmss(left)}</div></div></div>
+     ${nx
+        ? `<div class="rnext"><div class="grow"><div class="nx">Next up</div>
+             <div class="nm">${esc(nx.name)}${nx.round ? " · round " + nx.round : ""}</div></div>
+             ${tgt ? `<div class="tg">${tgt}</div>` : ""}</div>`
+        : `<div class="rnext"><div class="nx" style="opacity:.6">${REST.warm ? "Warming up — add your first exercise" : "Last set done — finish strong"}</div></div>`}
+     <div class="rbtns">
+        <button data-a="rest-">−15s</button>
+        <button data-a="rest+">+15s</button>
+        <button class="skip" data-a="restx">Skip</button></div>
+     <div class="bar" style="width:${pct}%"></div>`;
 }
-async function keepAwake() {
-  try { if ("wakeLock" in navigator && !wake) wake = await navigator.wakeLock.request("screen"); } catch (e) {}
+/* Keep the screen awake while the app is in the foreground, either because the
+   "keep screen on" setting is on, or because a workout is live. iOS releases the
+   lock whenever the app is backgrounded, so we re-check on every visibility change. */
+async function acquireWake() {
+  try {
+    if ("wakeLock" in navigator && !wake) {
+      wake = await navigator.wakeLock.request("screen");
+      wake.addEventListener("release", () => { wake = null; });
+    }
+  } catch (e) {}
 }
+function releaseWake() { if (wake) { try { wake.release(); } catch (e) {} wake = null; } }
+function syncWake() {
+  const want = document.visibilityState === "visible" && (DB.prefs.screenOn !== false || !!DB.active);
+  want ? acquireWake() : releaseWake();
+}
+function keepAwake() { syncWake(); }
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") { if (DB.active) keepAwake(); drawRest(); tickElapsed(); }
-  else if (wake) { try { wake.release(); } catch (e) {} wake = null; }
+  if (document.visibilityState === "visible") { syncWake(); drawRest(); tickElapsed(); }
+  else releaseWake();
 });
 
 let elT = setInterval(tickElapsed, 1000);
@@ -1158,7 +1338,7 @@ const A = {
       if (s.w === "" && e.prev && e.prev[+d.s]) s.w = e.prev[+d.s].w;
       if (s.r === "" && e.prev && e.prev[+d.s]) s.r = e.prev[+d.s].r;
       const last = b.type !== "superset" || +d.e === b.exs.length - 1;
-      if (last && !blockDone(b)) startRest(b.rest, "Rest · " + exName(e.exId));
+      if (last && !blockDone(b)) startRest(b.rest, "Rest · " + exName(e.exId), +d.b, false);
       else if (last) stopRest();
     }
     /* beat your own record and you should hear about it */
@@ -1219,6 +1399,15 @@ const A = {
       <button class="btn danger" data-a="delBlock" data-b="${bi}" style="margin-top:16px">Remove from workout</button>`);
   },
   toggleDrop(d){ const b = DB.active.blocks[+d.b]; b.mode = b.mode === "dropset" ? "normal" : "dropset"; save(); closeSheet(); render(); },
+  doLater(d){
+    const bs = DB.active.blocks, i = +d.b;
+    if (bs.length < 2) return;
+    const [blk] = bs.splice(i, 1); bs.push(blk);
+    /* keep the current rest running; just keep its block anchor pointing right */
+    if (REST) { if (REST.bi === i) REST.bi = bs.length - 1; else if (REST.bi > i) REST.bi -= 1; }
+    save(); render();
+    toast("Moved to the end.");
+  },
   zones(){ askZones(); },
   zoneTap(d){ const i = ZONES.indexOf(d.id); i >= 0 ? ZONES.splice(i, 1) : ZONES.push(d.id); drawZones(); },
   zonesDone(){
@@ -1238,11 +1427,11 @@ const A = {
     i >= 0 ? DB.active.blocks.splice(i, 1, blk) : DB.active.blocks.unshift(blk);
     DB.prefs.warmup = { exId: WARM.exId, min: WARM.min };
     save(true); closeSheet(); render();
-    startRest(WARM.min * 60, "Warm-up · " + exName(WARM.exId));
+    startRest(WARM.min * 60, "Warm-up · " + exName(WARM.exId), DB.active.blocks.findIndex(b => b.warm), true);
   },
   warmAgain(d){
     const b = DB.active.blocks[+d.b];
-    startRest(Math.max(1, num(b.exs[0].sets[0].w) || 10) * 60, "Warm-up · " + exName(b.exs[0].exId));
+    startRest(Math.max(1, num(b.exs[0].sets[0].w) || 10) * 60, "Warm-up · " + exName(b.exs[0].exId), +d.b, true);
   },
   pickScope(){ PICK.zones = PICK.zones ? null : zonesOf(); drawPicker(); },
   moveBlock(d){
@@ -1286,7 +1475,7 @@ const A = {
       /* remember notes as machine settings for next time */
       a.blocks.forEach(b => b.exs.forEach(e => { const x = exOf(e.exId); if (x && e.note != null) x.note = e.note; }));
     }
-    DB.active = null; stopRest(); if (wake) { try { wake.release(); } catch (e) {} wake = null; }
+    DB.active = null; stopRest(); syncWake();
     save(true); closeSheet(); S.tab = "train"; render();
   },
   discard(){
@@ -1298,7 +1487,7 @@ const A = {
   confNo(){ const c = CONFIRM; CONFIRM = null; closeSheet(); c && c.no && c.no(); },
 
   /* ---- rest bar ---- */
-  "rest+"(){ if (REST) { REST.end += 15000; REST.total += 15; REST.fired = false; drawRest(); } },
+  "rest+"(){ if (REST) { REST.end += 15000; REST.total += 15; REST.fired = false; REST.warned = false; drawRest(); } },
   "rest-"(){ if (REST) { REST.end -= 15000; drawRest(); } },
   restx(){ stopRest(); },
 
@@ -1467,6 +1656,8 @@ const A = {
           : "Working — saved to this device in two places."}</span></div></div>
         <div class="tiny muted" style="margin-top:8px">Last backup: ${
           days === null ? "never" : days === 0 ? "today" : days + " day" + (days !== 1 ? "s" : "") + " ago"}</div></div>
+      <div class="pickrow" data-a="toggleScreen"><div class="grow">Keep screen on while open</div>
+        <span class="chip ${DB.prefs.screenOn !== false ? "on" : ""}">${DB.prefs.screenOn !== false ? "On" : "Off"}</span></div>
       <div class="pickrow" data-a="toggleSound"><div class="grow">Beep when rest ends</div>
         <span class="chip ${DB.prefs.sound ? "on" : ""}">${DB.prefs.sound ? "On" : "Off"}</span></div>
       <div class="pickrow" data-a="defRest"><div class="grow">Default rest for new exercises</div>
@@ -1479,6 +1670,7 @@ const A = {
       <div class="tiny muted" style="margin:10px 2px 0">Your data lives only on this iPhone. Back it up now and then — if you delete the app or clear Safari data, it is gone.</div>
       <button class="btn danger" data-a="wipe" style="margin-top:20px">Erase everything</button>`);
   },
+  toggleScreen(){ DB.prefs.screenOn = (DB.prefs.screenOn === false); save(true); syncWake(); A.settings(); },
   toggleSound(){ DB.prefs.sound = !DB.prefs.sound; save(true); A.settings(); },
   defRest(){ numSheet("Default rest", "Used when you create a new exercise.", DB.prefs.rest, "s",
     v => { DB.prefs.rest = Math.max(0, Math.round(num(v))); save(true); A.settings(); }, [45,60,75,90,120,150,180]); },
@@ -1518,7 +1710,7 @@ const A = {
         } catch (e) { return toast("That file isn’t a valid Gym backup."); }
         confirmSheet("Restore this backup?", (d.sessions.length) + " workouts from the file replace everything currently on this device.",
           "Replace my data",
-          () => { DB = d; DB.prefs ||= { rest:90, sound:true }; save(true); closeSheet(); render(); toast("Backup restored."); },
+          () => { DB = d; DB.prefs ||= { rest:90, sound:true, screenOn:true }; save(true); closeSheet(); render(); toast("Backup restored."); },
           () => A.settings());
       };
       r.readAsText(file);
@@ -1541,6 +1733,7 @@ document.addEventListener("click", ev => {
   const fn = A[t.dataset.a];
   if (!fn) return;
   unlockAudio();
+  syncWake();
   ev.preventDefault();
   fn(t.dataset, t);
 }, false);
@@ -1567,6 +1760,7 @@ recover();
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("sw.js").catch(() => {});
 
+syncWake();
 if (DB.active && !DB.active.nutrition) setTimeout(askNutrition, 400);
 </script>
 </body>
