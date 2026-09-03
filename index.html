@@ -119,7 +119,7 @@ textarea.inp{min-height:74px;resize:none}
 .exhdr{font-family:var(--mono);font-size:10px;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;
   color:var(--dim);padding:10px 0 6px;display:flex;gap:7px;align-items:center}
 .round{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
-.round:first-child{border-top:0;margin-top:0;padding-top:2px}
+.round:first-child,.round.r0{border-top:0;margin-top:0;padding-top:2px}
 .rlbl{font-family:var(--mono);font-size:10px;font-weight:800;letter-spacing:1.4px;color:var(--dim2);padding:4px 0 2px}
 .setrow{display:flex;align-items:center;gap:8px;padding:5px 0;transition:opacity .18s ease}
 .setrow.is-done{opacity:.5}
@@ -148,6 +148,14 @@ textarea.inp{min-height:74px;resize:none}
 .noteinp{width:100%;margin-top:10px;padding:10px 12px;border-radius:12px;background:transparent;
   border:1px dashed var(--line);color:var(--dim);font-size:13.5px}
 .noteinp:focus{outline:none;color:var(--fg);border-style:solid;border-color:var(--line2)}
+
+/* ---------- load suggestion ---------- */
+.sug{display:flex;align-items:center;gap:9px;margin:2px 0 9px;padding:11px 13px;border:1px dashed var(--line2);
+  border-radius:13px;color:var(--dim);font-size:12.5px;line-height:1.35;cursor:pointer}
+.sug:active{opacity:.6}
+.sug b{color:var(--fg);font-family:var(--mono);font-weight:700;font-size:14px;letter-spacing:-.4px;white-space:nowrap}
+.sug .go{margin-left:auto;font-family:var(--mono);font-size:9.5px;font-weight:800;letter-spacing:1.2px;
+  color:var(--fg);text-transform:uppercase;white-space:nowrap;flex:none}
 
 /* ---------- rest overlay ---------- */
 #rest{position:fixed;left:12px;right:12px;bottom:calc(76px + var(--safe-b));z-index:60;overflow:hidden;
@@ -305,9 +313,10 @@ function seed() {
     E("Plank","Core",45), E("Russian Twist","Core",45),
     E("Treadmill","Cardio",0,"cardio"), E("Elliptical","Cardio",0,"cardio"),
     E("Stationary Bike","Cardio",0,"cardio"), E("Rowing Machine","Cardio",0,"cardio"),
-    E("Stairmaster","Cardio",0,"cardio")
+    E("Stairmaster","Cardio",0,"cardio"),
+    E("Running","Cardio",0,"distance"), E("Swimming","Cardio",0,"distance")
   ];
-  return { v:1, cats, ex, plans: [], sessions: [], active: null, prefs: { rest: 90, sound: true, screenOn: true } };
+  return { v:1, cats, ex, plans: [], sessions: [], sleep: {}, active: null, prefs: { rest: 90, sound: true, screenOn: true } };
 }
 
 /* ---------- storage ----------
@@ -320,7 +329,16 @@ function load() {
     const raw = localStorage.getItem(KEY);
     if (!raw) { const d = seed(); localStorage.setItem(KEY, JSON.stringify(d)); return d; }
     const d = JSON.parse(raw);
-    d.cats ||= []; d.ex ||= []; d.plans ||= []; d.sessions ||= []; d.prefs ||= { rest:90, sound:true, screenOn:true };
+    d.cats ||= []; d.ex ||= []; d.plans ||= []; d.sessions ||= []; d.sleep ||= {};
+    d.prefs ||= { rest:90, sound:true, screenOn:true };
+    /* one-time: give installs from before the distance kind their run & swim */
+    if (!d.prefs.distSeeded) {
+      d.prefs.distSeeded = 1;
+      const c = d.cats.find(x => x.name === "Cardio") || d.cats[0];
+      if (c && !d.ex.some(e => e.kind === "distance"))
+        d.ex.push({ id: uid(), name: "Running", catId: c.id, rest: 0, kind: "distance", note: "" },
+                  { id: uid(), name: "Swimming", catId: c.id, rest: 0, kind: "distance", note: "" });
+    }
     return d;
   } catch (e) { memOnly = true; return seed(); }
 }
@@ -374,7 +392,7 @@ async function recover() {
   try {
     const d = JSON.parse(raw);
     if (!d || !d.sessions || (!d.sessions.length && !d.plans.length)) return;
-    DB = d; DB.prefs ||= { rest:90, sound:true, screenOn:true };
+    DB = d; DB.prefs ||= { rest:90, sound:true, screenOn:true }; DB.sleep ||= {};
     save(true); render();
     toast("Recovered " + d.sessions.length + " workout" + (d.sessions.length !== 1 ? "s" : "") + " from the backup store.");
   } catch (e) {}
@@ -401,7 +419,9 @@ const S = { tab:"train", progTab:"overview", progEx:null, progMetric:"top", mont
 const cat  = id => DB.cats.find(c => c.id === id);
 const exOf = id => DB.ex.find(e => e.id === id);
 const exName = id => (exOf(id) || {}).name || "Deleted exercise";
-const isCardio = id => (exOf(id) || {}).kind === "cardio";
+const kindOf = id => (exOf(id) || {}).kind || "weight";
+const isCardio = id => kindOf(id) === "cardio";
+const isDist = id => kindOf(id) === "distance";
 const todayKey = () => dkey(new Date());
 function dkey(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 const MON = ["January","February","March","April","May","June","July","August","September","October","November","December"];
@@ -411,6 +431,11 @@ function hhmm(ms){ const s = Math.floor(ms/1000); const h = Math.floor(s/3600), 
   return h ? h+"h "+String(m).padStart(2,"0")+"m" : m+"m"; }
 function kg(n){ return (Math.round(n*10)/10).toString().replace(/\.0$/,""); }
 function e1rm(w,r){ return r > 0 ? w * (1 + r/30) : 0; }
+function paceStr(min, km){
+  if (!(min > 0) || !(km > 0)) return "";
+  const t = Math.round(min / km * 60);
+  return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0") + "/km";
+}
 
 /* all completed sets of an exercise, newest first */
 function historyOf(exId) {
@@ -419,14 +444,111 @@ function historyOf(exId) {
     for (const b of s.blocks)
       for (const e of b.exs)
         if (e.exId === exId && e.sets.length)
-          out.push({ date: s.date, sets: e.sets, effort: e.effort, note: e.note });
+          out.push({ date: s.date, sets: e.sets, effort: e.effort, note: e.note, warm: !!b.warm });
   return out.sort((a,b) => a.date < b.date ? 1 : -1);
 }
 function lastSets(exId){ const h = historyOf(exId); return h.length ? h[0].sets : null; }
 
+/* history for judging progress: warm-ups dropped, and an exercise done twice
+   in one workout (superset + burnout) counts as one day, not two sessions */
+function dayHistoryOf(exId) {
+  const out = [];
+  for (const x of historyOf(exId)) {
+    if (x.warm) continue;
+    const last = out[out.length - 1];
+    if (last && last.date === x.date) {
+      last.sets = last.sets.concat(x.sets);
+      if (x.effort && (!last.effort || x.effort > last.effort)) last.effort = x.effort;
+    } else out.push({ date: x.date, sets: x.sets.slice(), effort: x.effort });
+  }
+  return out;
+}
+
+/* the record book of one exercise: every day that raised the max —
+   weight for lifts, minutes for cardio, distance for runs and swims */
+function prLog(exId) {
+  const ex = exOf(exId); if (!ex) return [];
+  const dist = ex.kind === "distance";
+  let max = 0; const out = [];
+  for (const x of dayHistoryOf(exId).slice().reverse()) {
+    const v = Math.max(0, ...x.sets.map(s => num(dist ? s.r : s.w)));
+    if (v > max) {
+      max = v;
+      const at = x.sets.filter(s => num(dist ? s.r : s.w) === v);
+      out.push({ date: x.date, w: v, r: Math.max(0, ...at.map(s => num(dist ? s.w : s.r))) });
+    }
+  }
+  return out;
+}
+
+/* double progression, fed by the effort ratings already collected:
+   own the weight at low effort -> add load; otherwise chase reps first.
+   Weighted lifts only, and only while the history is fresh enough to trust. */
+function suggestFor(exId) {
+  if (kindOf(exId) !== "weight") return null;
+  const h = dayHistoryOf(exId); if (!h.length) return null;
+  if (dayDiff(h[0].date) > 45) return null;
+  const sets = h[0].sets.filter(s => num(s.w) > 0); if (!sets.length) return null;
+  const topW = Math.max(...sets.map(s => num(s.w)));
+  const atTop = sets.filter(s => num(s.w) === topW);
+  const minR = Math.min(...atTop.map(s => num(s.r)));
+  if (!(minR > 0)) return null;
+  const ef = h[0].effort;
+  const ref = { w: topW, r: minR, ef };
+  if (ef != null && ef <= 7 && minR >= 10) return { kind: "up",   w: topW + 2.5, ref };
+  if (ef == null && minR >= 12)            return { kind: "up",   w: topW + 2.5, ref };
+  if (ef != null && ef >= 9)               return { kind: "hold", w: topW, ref };
+  if (ef != null)                          return { kind: "reps", w: topW, r: minR + 1, ref };
+  return null;
+}
+
+/* est. 1RM flat across the last 3 training days vs the 3 before -> stuck */
+function plateauOf(exId) {
+  if (kindOf(exId) !== "weight") return null;
+  const h = dayHistoryOf(exId);
+  if (h.length < 6 || dayDiff(h[0].date) > 45) return null;
+  const best = x => Math.max(0, ...x.sets.map(s => e1rm(num(s.w), num(s.r))));
+  const r3 = Math.max(best(h[0]), best(h[1]), best(h[2]));
+  const p3 = Math.max(best(h[3]), best(h[4]), best(h[5]));
+  if (p3 <= 0 || r3 > p3 + 0.25) return null;
+  let max = 0, since = h[h.length - 1].date;
+  for (const x of h.slice().reverse()) {
+    const b = best(x);
+    if (b > max + 0.25) { max = b; since = x.date; }
+  }
+  return { weeks: Math.max(1, Math.round(dayDiff(since) / 7)), since, peak: max };
+}
+
+/* ---------- sleep ----------
+   One entry per morning: hours asleep, plus the watch's sleep score if the
+   lifter has one. Typed in by hand — the browser cannot read HealthKit. */
+const sleepOf = date => (DB.sleep || {})[date] || null;
+function fmtH(h) {
+  const t = Math.round(h * 60), H = Math.floor(t / 60), m = t % 60;
+  return H + "h" + (m ? String(m).padStart(2, "0") : "");
+}
+const goodNight = sl => sl.s != null ? sl.s >= 70 : sl.h >= 7;
+/* avg top-set weight after good vs bad nights, across the whole history */
+function sleepSplit(exId) {
+  if (kindOf(exId) !== "weight") return null;
+  const good = [], bad = [];
+  for (const x of dayHistoryOf(exId)) {
+    const sl = sleepOf(x.date); if (!sl) continue;
+    const top = Math.max(0, ...x.sets.map(s => num(s.w))); if (!top) continue;
+    (goodNight(sl) ? good : bad).push(top);
+  }
+  if (good.length < 2 || bad.length < 2) return null;
+  const avg = a => a.reduce((x,y) => x + y, 0) / a.length;
+  return { g: avg(good), b: avg(bad), gn: good.length, bn: bad.length };
+}
+
 /* one logged set, written the way that exercise is measured */
 function setText(exId, s) {
   if (isCardio(exId)) return kg(num(s.w)) + " min" + (num(s.r) ? " · level " + num(s.r) : "");
+  if (isDist(exId)) {
+    const p = paceStr(num(s.w), num(s.r));
+    return kg(num(s.w)) + " min · " + kg(num(s.r)) + " km" + (p ? " · " + p : "");
+  }
   return kg(num(s.w)) + "×" + num(s.r) +
     ((s.drops || []).length ? s.drops.map(d => " ↓" + kg(num(d.w)) + "×" + num(d.r)).join("") : "");
 }
@@ -471,6 +593,14 @@ function vTrain() {
           bDays === null ? ", never backed up" : ", last backup " + Math.floor(bDays) + " days ago"}.</div></div>
       <button class="chip on" data-a="settings" style="padding:10px 14px;font-size:13px">Back up</button></div>`;
 
+  const sl = sleepOf(todayKey());
+  h += `<div class="card row" style="gap:12px;margin-bottom:14px${sl ? "" : ";border-style:dashed"}">
+    <div class="grow"><div style="font-weight:700">${sl ? "Slept " + fmtH(sl.h) + (sl.s ? " · score " + sl.s : "") : "How did you sleep?"}</div>
+      <div class="tiny muted" style="margin-top:2px">${sl
+        ? (goodNight(sl) ? "Recovered — a good day to push." : "Short night — go easier on yourself today.")
+        : "Hours, plus the score from your watch."}</div></div>
+    <button class="chip ${sl ? "" : "on"}" data-a="logSleep" style="padding:10px 14px;font-size:13px">${sl ? "Edit ✎" : "Log it"}</button></div>`;
+
   h += `<button class="btn" data-a="startPick" style="margin-bottom:10px">Start a workout</button>`;
   h += `<div class="row" style="gap:9px">
       <button class="btn ghost" data-a="startEmpty">Empty workout</button>
@@ -510,7 +640,7 @@ function vSession() {
   const a = DB.active;
   let h = `<div class="sesshead"><div class="row">
       <div class="grow"><div class="t trunc">${esc(a.name)}</div>
-        <div class="tiny muted mono" id="elapsed">${hhmm(Date.now() - a.start)} · food ${a.nutrition || "–"}/10</div></div>
+        <div class="tiny muted mono" id="elapsed">${liveSub()}</div></div>
       <button class="chip on" data-a="finish" style="padding:9px 14px;font-size:13px">Finish</button>
     </div>
     <div class="row" style="margin-top:9px"><button class="chip" data-a="zones">${esc(zonesLabel(a.zones))} ✎</button></div></div>`;
@@ -564,10 +694,10 @@ function vSession() {
 
 let NOW_BLK = -1;
 function setRow(b, bi, ei, si) {
-  const e = b.exs[ei], s = e.sets[si], card = isCardio(e.exId);
+  const e = b.exs[ei], s = e.sets[si], card = isCardio(e.exId), dist = isDist(e.exId);
   const live = bi === NOW_BLK && !s.done && si === e.sets.findIndex(x => !x.done);
   const prev = e.prev && e.prev[si];
-  const u1 = card ? "min" : "kg", u2 = card ? "lvl" : "reps";
+  const u1 = card || dist ? "min" : "kg", u2 = card ? "lvl" : dist ? "km" : "reps";
   const ph1 = prev ? String(prev.w) : u1;
   const ph2 = prev ? String(prev.r) : u2;
   let h = `<div class="setrow ${s.done ? "is-done" : ""}">
@@ -575,7 +705,7 @@ function setRow(b, bi, ei, si) {
     <div class="f w1"><input class="sinp" inputmode="decimal" placeholder="${ph1}" value="${s.w === "" ? "" : esc(s.w)}"
       data-i="set" data-b="${bi}" data-e="${ei}" data-s="${si}" data-f="w"><span class="u">${u1}</span></div>
     <div class="x">×</div>
-    <div class="f w2"><input class="sinp" inputmode="numeric" placeholder="${ph2}" value="${s.r === "" ? "" : esc(s.r)}"
+    <div class="f w2"><input class="sinp" inputmode="${dist ? "decimal" : "numeric"}" placeholder="${ph2}" value="${s.r === "" ? "" : esc(s.r)}"
       data-i="set" data-b="${bi}" data-e="${ei}" data-s="${si}" data-f="r"><span class="u">${u2}</span></div>
     <button class="ck ${s.done ? "on" : ""}" data-a="done" data-b="${bi}" data-e="${ei}" data-s="${si}"
       aria-label="Set ${si + 1} done">
@@ -585,11 +715,11 @@ function setRow(b, bi, ei, si) {
     const st = (f, v, lbl) => `<button class="chip" data-a="bump" data-b="${bi}" data-e="${ei}" data-s="${si}"
       data-f="${f}" data-v="${v}">${lbl}</button>`;
     h += `<div class="steps">${
-      st("w", card ? -1 : -2.5, card ? "−1 min" : "−2.5") +
-      st("w", card ? 1 : 2.5, card ? "+1 min" : "+2.5") +
+      st("w", card || dist ? -1 : -2.5, card || dist ? "−1 min" : "−2.5") +
+      st("w", card || dist ? 1 : 2.5, card || dist ? "+1 min" : "+2.5") +
       `<span class="grow"></span>` +
-      st("r", -1, card ? "−1 lvl" : "−1 rep") +
-      st("r", 1, card ? "+1 lvl" : "+1 rep")}</div>`;
+      st("r", dist ? -0.5 : -1, card ? "−1 lvl" : dist ? "−0.5 km" : "−1 rep") +
+      st("r", dist ? 0.5 : 1, card ? "+1 lvl" : dist ? "+0.5 km" : "+1 rep")}</div>`;
   }
   if (b.mode === "dropset") {
     (s.drops || []).forEach((d, di) => {
@@ -610,9 +740,25 @@ function setRow(b, bi, ei, si) {
   return h;
 }
 
+/* one tappable line of advice per exercise. Stays put until the first set is
+   ticked, so a quick double-tap on the bump chips never lands on a moved row. */
+function sugLine(b, bi, ei) {
+  const e = b.exs[ei], g = e.sug;
+  if (b.warm || !g || e.sugUsed) return "";
+  if (e.sets.some(s => s.done)) return "";
+  const ef = g.ref.ef;
+  const msg =
+    g.kind === "up"   ? [`${kg(g.w)} kg`, `+2.5 — you owned ${kg(g.ref.w)}×${g.ref.r}${ef ? " at " + ef + "/10" : ""}`] :
+    g.kind === "reps" ? [`${kg(g.w)} × ${g.r}`, `same weight, one more rep — felt ${ef}/10 last time`] :
+                        [`${kg(g.w)} × ${g.ref.r}`, `repeat — felt ${ef}/10. Own it, then climb`];
+  const who = b.type === "superset" ? `<span class="muted">${String.fromCharCode(65 + ei)} ·</span> ` : "";
+  return `<div class="sug" data-a="applySug" data-b="${bi}" data-e="${ei}">
+    ${who}<b>${msg[0]}</b><span>${msg[1]}</span><span class="go">Fill ›</span></div>`;
+}
+
 function exRows(b, bi, ei) {
   const e = b.exs[ei];
-  let h = "";
+  let h = sugLine(b, bi, ei);
   e.sets.forEach((_, si) => { h += setRow(b, bi, ei, si); });
   if (!b.warm)
     h += `<div class="row" style="gap:8px;margin-top:8px">
@@ -628,8 +774,9 @@ function exRows(b, bi, ei) {
 function ssRows(b, bi) {
   const rounds = Math.max(...b.exs.map(e => e.sets.length));
   let h = "";
+  b.exs.forEach((e, ei) => { h += sugLine(b, bi, ei); });
   for (let si = 0; si < rounds; si++) {
-    h += `<div class="round"><div class="rlbl">ROUND ${si + 1}</div>`;
+    h += `<div class="round${si === 0 ? " r0" : ""}"><div class="rlbl">ROUND ${si + 1}</div>`;
     b.exs.forEach((e, ei) => {
       if (!e.sets[si]) return;
       h += `<div class="exhdr">${String.fromCharCode(65 + ei)} · ${esc(exName(e.exId))}</div>`;
@@ -663,10 +810,10 @@ function vExercises() {
     h += `<div class="card" style="padding:2px 14px">`;
     for (const e of list) {
       const hist = historyOf(e.id);
-      let best = 0; hist.forEach(x => x.sets.forEach(s => { best = Math.max(best, num(s.w)); }));
+      let best = 0; hist.forEach(x => x.sets.forEach(s => { best = Math.max(best, num(e.kind === "distance" ? s.r : s.w)); }));
       h += `<div class="listrow" data-a="editEx" data-id="${e.id}">
         <div class="grow"><div class="trunc" style="font-weight:600">${esc(e.name)}</div>
-        <div class="tiny muted">${e.rest ? "Rest " + mmss(e.rest) : "No rest"}${hist.length ? " · best " + kg(best) + (e.kind==="cardio"?" min":" kg") : " · never done"}${e.note ? " · " + esc(e.note) : ""}</div></div>
+        <div class="tiny muted">${e.rest ? "Rest " + mmss(e.rest) : "No rest"}${hist.length ? " · best " + kg(best) + (e.kind==="cardio"?" min":e.kind==="distance"?" km":" kg") : " · never done"}${e.note ? " · " + esc(e.note) : ""}</div></div>
         <div class="arrow">›</div></div>`;
     }
     h += `</div>`;
@@ -732,10 +879,59 @@ function vPlanEdit() {
 
 /* ---------- PROGRESS ---------- */
 function vProgress() {
-  const tabs = [["overview","Overview"],["exercise","Per exercise"],["history","History"]];
+  const tabs = [["overview","Overview"],["exercise","Exercise"],["records","Records"],["history","History"]];
   let h = `<div class="seg">${tabs.map(t =>
     `<button class="${S.progTab === t[0] ? "on" : ""}" data-a="ptab" data-v="${t[0]}">${t[1]}</button>`).join("")}</div>`;
-  return h + (S.progTab === "history" ? vHistory() : S.progTab === "exercise" ? vProgEx() : vOverview());
+  return h + (S.progTab === "history" ? vHistory() : S.progTab === "exercise" ? vProgEx() :
+              S.progTab === "records" ? vRecords() : vOverview());
+}
+
+/* ---------- Records: the book of personal bests ---------- */
+function vRecords() {
+  const rows = [];
+  for (const e of DB.ex) {
+    const log = prLog(e.id);
+    if (log.length) rows.push({ ex: e, cur: log[log.length - 1], n: log.length, log });
+  }
+  if (!rows.length)
+    return `<div class="empty"><b>No records yet</b>Finish a workout with some weight on the bar and your personal bests start collecting here.</div>`;
+
+  const recent = [];
+  rows.forEach(r => r.log.forEach(ev => { if (dayDiff(ev.date) <= 30) recent.push({ ex: r.ex, ...ev }); }));
+  recent.sort((a,b) => a.date < b.date ? 1 : -1);
+  rows.sort((a,b) => a.cur.date < b.cur.date ? 1 : -1);
+  const total = rows.reduce((a,r) => a + r.n, 0);
+  const unit = ex => ex.kind === "cardio" ? " min" : ex.kind === "distance" ? " km" : " kg";
+
+  let h = `<div class="ovhead">
+    <div class="stat"><div class="v">${recent.length}</div><div class="k">PRs · last 30 days</div>
+      <div class="d ${recent.length ? "up" : ""}">${recent.length ? "keep pushing" : "the next one is one good set away"}</div></div>
+    <div class="stat"><div class="v">${total}</div><div class="k">PRs all time</div>
+      <div class="d">across ${rows.length} exercise${rows.length !== 1 ? "s" : ""}</div></div>
+  </div>`;
+
+  if (recent.length) {
+    h += `<div class="sec">Last 30 days</div><div class="card" style="padding:2px 14px">`;
+    for (const ev of recent.slice(0, 12)) {
+      h += `<div class="listrow" data-a="recOpen" data-id="${ev.ex.id}">
+        <div class="cv">PR</div>
+        <div class="grow"><div class="trunc" style="font-weight:600">${esc(ev.ex.name)}</div>
+        <div class="tiny muted">${fmtDate(ev.date)}${ev.ex.kind === "distance" && ev.r ? " · " + paceStr(ev.r, ev.w) : ""}</div></div>
+        <div class="mono" style="font-weight:700">${kg(ev.w)}${ev.ex.kind === "cardio" ? " min" : ev.ex.kind === "distance" ? " km" : (ev.r ? "×" + ev.r : " kg")}</div></div>`;
+    }
+    h += `</div>`;
+  }
+
+  h += `<div class="sec">All-time bests</div><div class="card" style="padding:2px 14px">`;
+  for (const r of rows) {
+    const d = dayDiff(r.cur.date);
+    const held = d === 0 ? "set today" : d === 1 ? "held 1 day" : "held " + d + " days";
+    h += `<div class="listrow" data-a="recOpen" data-id="${r.ex.id}">
+      <div class="grow"><div class="trunc" style="font-weight:600">${esc(r.ex.name)}</div>
+      <div class="tiny muted">${fmtDate(r.cur.date)} · ${held} · ${r.n} PR${r.n !== 1 ? "s" : ""}</div></div>
+      <div class="mono" style="font-weight:700;font-size:17px">${kg(r.cur.w)}<span class="tiny muted">${unit(r.ex)}</span></div></div>`;
+  }
+  return h + `</div>`;
 }
 
 /* ---------- Overview: consistency heatmap + muscle balance ---------- */
@@ -772,11 +968,19 @@ function vOverview() {
   const thisMonth = DB.sessions.filter(s => s.date.slice(0,7) === ym).length;
   const thisYear  = DB.sessions.filter(s => s.date.slice(0,4) === yy).length;
 
+  const week = Object.entries(DB.sleep || {}).filter(([k]) => dayDiff(k) >= 0 && dayDiff(k) < 7);
+  const slTile = week.length ? (() => {
+    const avg = week.reduce((a,[,v]) => a + v.h, 0) / week.length;
+    const scores = week.filter(([,v]) => v.s != null);
+    const sAvg = scores.length ? Math.round(scores.reduce((a,[,v]) => a + v.s, 0) / scores.length) : null;
+    return `<div class="stat"><div class="v">${fmtH(avg)}</div><div class="k">Sleep · 7 days</div>
+      <div class="d ${avg >= 7 ? "up" : ""}">${sAvg != null ? "avg score " + sAvg : week.length + " night" + (week.length!==1?"s":"") + " logged"}</div></div>`;
+  })() : "";
   let h = `<div class="ovhead">
     <div class="stat"><div class="v">${streak}<small>wk</small></div><div class="k">Week streak</div>
       <div class="d ${streak>0?"up":""}">${streak>0 ? "keep it going" : "start one today"}</div></div>
     <div class="stat"><div class="v">${thisMonth}</div><div class="k">This month</div>
-      <div class="d">${thisYear} this year</div></div>
+      <div class="d">${thisYear} this year</div></div>${slTile}
   </div>`;
 
   const maxSets = Math.max(1, ...Object.values(setsByDay));
@@ -843,6 +1047,13 @@ function vProgEx() {
   }
   const M = monthRef();
   let h = `<button class="btn ghost2" data-a="pickProgEx" style="margin-bottom:14px">${esc(exName(S.progEx))} ▾</button>`;
+  const plat = plateauOf(S.progEx);
+  if (plat)
+    h += `<div class="card" style="border-color:var(--line2)">
+      <div class="row" style="gap:10px"><span class="badge w">PLATEAU</span>
+        <div class="grow" style="font-weight:700">Flat for ${plat.weeks} week${plat.weeks !== 1 ? "s" : ""}</div></div>
+      <div class="small muted" style="margin-top:8px;line-height:1.45">Your estimated 1RM hasn't moved since ${fmtDate(plat.since)}
+        (best ${kg(plat.peak)} kg). Three ways out: take a lighter week at ~90%, change the rep range, or swap in a close variation.</div></div>`;
   h += `<div class="monthnav"><button data-a="mprev">‹</button>
     <div class="m">${MON[M.m]} ${M.y}</div><button data-a="mnext">›</button></div>`;
 
@@ -852,11 +1063,13 @@ function vProgEx() {
   const pm   = M.m === 0 ? { y: M.y - 1, m: 11 } : { y: M.y, m: M.m - 1 };
   const prev = hist.filter(x => { const [y,m] = x.date.split("-").map(Number); return y === pm.y && m === pm.m + 1; });
 
-  const card = isCardio(S.progEx);
+  const card = isCardio(S.progEx), dist = isDist(S.progEx);
   const metrics = card
     ? [["top","Minutes"],["vol","Total min"],["effort","Effort"]]
+    : dist
+    ? [["dist","Km"],["time","Minutes"],["pace","Pace"],["effort","Effort"]]
     : [["top","Top set"],["e1rm","Est. 1RM"],["vol","Volume"],["effort","Effort"]];
-  if (!metrics.some(m => m[0] === S.progMetric)) S.progMetric = "top";
+  if (!metrics.some(m => m[0] === S.progMetric)) S.progMetric = metrics[0][0];
   h += `<div class="seg">${metrics.map(m =>
     `<button class="${S.progMetric === m[0] ? "on" : ""}" data-a="pmetric" data-v="${m[0]}">${m[1]}</button>`).join("")}</div>`;
 
@@ -868,6 +1081,10 @@ function vProgEx() {
   const val = entry => {
     const ss = entry.sets;
     if (S.progMetric === "effort") return entry.effort || 0;
+    if (S.progMetric === "dist")   return ss.reduce((a,s) => a + num(s.r), 0);
+    if (S.progMetric === "time")   return ss.reduce((a,s) => a + num(s.w), 0);
+    if (S.progMetric === "pace")   { const k = ss.reduce((a,s) => a + num(s.r), 0);
+                                     return k > 0 ? ss.reduce((a,s) => a + num(s.w), 0) / k : 0; }
     if (S.progMetric === "vol")    return card ? ss.reduce((a,s)=>a+num(s.w),0) : ss.reduce((a,s) => a + num(s.w) * num(s.r), 0);
     if (S.progMetric === "e1rm")   return Math.max(0, ...ss.map(s => e1rm(num(s.w), num(s.r))));
     return Math.max(0, ...ss.map(s => num(s.w)));
@@ -878,7 +1095,9 @@ function vProgEx() {
   const best = Math.max(...pts.map(p => p.v));
   const first = pts[0].v, last = pts[pts.length - 1].v;
   const pv = prev.length ? Math.max(...prev.map(x => val(x))) : 0;
-  const unit = S.progMetric === "effort" ? "/10" : (card ? " min" : (S.progMetric === "vol" ? " kg" : " kg"));
+  const unit = S.progMetric === "effort" ? "/10" :
+    card ? " min" :
+    dist ? (S.progMetric === "pace" ? " min/km" : S.progMetric === "time" ? " min" : " km") : " kg";
   const delta = (a, b) => b ? ((a - b) / b * 100) : null;
   const dm = delta(best, pv), din = delta(last, first);
   const sign = n => (n > 0 ? "▲ " : n < 0 ? "▼ " : "= ") + Math.abs(Math.round(n)) + "%";
@@ -894,6 +1113,16 @@ function vProgEx() {
     <div class="stat"><div class="v">${(() => { const e = cur.filter(x => x.effort); return e.length ? kg(e.reduce((a,x) => a + x.effort, 0) / e.length) : "–"; })()}<small>/10</small></div>
       <div class="k">Avg effort</div><div class="d">across ${cur.length} session${cur.length!==1?"s":""}</div></div>
   </div>`;
+
+  const sp = sleepSplit(S.progEx);
+  if (sp) {
+    const dl = sp.b ? Math.round((sp.g - sp.b) / sp.b * 100) : 0;
+    h += `<div class="card">
+      <div class="row" style="gap:10px"><span class="badge w">SLEEP</span>
+        <div class="grow" style="font-weight:700">${dl > 0 ? "+" + dl + "% after good nights" : dl < 0 ? Math.abs(dl) + "% weaker after good nights" : "Sleep isn’t moving this one"}</div></div>
+      <div class="small muted" style="margin-top:8px;line-height:1.45">Top set averages ${kg(sp.g)} kg after a good night (7h+ or score 70+, ${sp.gn} session${sp.gn!==1?"s":""})
+        vs ${kg(sp.b)} kg after a short one (${sp.bn} session${sp.bn!==1?"s":""}).</div></div>`;
+  }
 
   h += `<div class="sec">Sessions this month</div><div class="card" style="padding:2px 14px">`;
   cur.slice().reverse().forEach(x => {
@@ -1122,7 +1351,7 @@ function restNextUp(fromBi) {
         const s = e.sets[si];
         if (s && !s.done) {
           const p = e.prev && e.prev[si];
-          return { name: exName(e.exId), card: isCardio(e.exId),
+          return { name: exName(e.exId), card: isCardio(e.exId), dist: isDist(e.exId),
                    w: s.w !== "" ? s.w : (p ? p.w : ""),
                    r: s.r !== "" ? s.r : (p ? p.r : ""),
                    round: b.type === "superset" ? si + 1 : 0 };
@@ -1143,6 +1372,8 @@ function drawRest() {
   const tgt = nx && (nx.w !== "" || nx.r !== "")
     ? (nx.card
         ? (nx.w === "" ? "–" : kg(num(nx.w))) + " min"
+        : nx.dist
+        ? (nx.w === "" ? "–" : kg(num(nx.w))) + " min · " + (nx.r === "" ? "–" : kg(num(nx.r))) + " km"
         : (nx.w === "" ? "–" : kg(num(nx.w))) + " × " + (nx.r === "" ? "–" : num(nx.r)))
     : "";
   r.classList.remove("hide");
@@ -1184,9 +1415,13 @@ document.addEventListener("visibilitychange", () => {
 });
 
 let elT = setInterval(tickElapsed, 1000);
+function liveSub() {
+  const a = DB.active, sl = a && sleepOf(a.date);
+  return hhmm(Date.now() - a.start) + " · food " + (a.nutrition || "–") + "/10" + (sl ? " · slept " + fmtH(sl.h) : "");
+}
 function tickElapsed() {
   const el = $("#elapsed");
-  if (el && DB.active) el.textContent = hhmm(Date.now() - DB.active.start) + " · food " + (DB.active.nutrition || "–") + "/10";
+  if (el && DB.active) el.textContent = liveSub();
 }
 
 /* ==========================================================================
@@ -1198,6 +1433,7 @@ function mkExEntry(exId, sets) {
     exId, effort: null, note: (exOf(exId) || {}).note || "",
     best: historyOf(exId).reduce((m,x) => x.sets.reduce((k,s) => Math.max(k, num(s.w)), m), 0), pb: false,
     prev: prev ? prev.map(s => ({ w: s.w, r: s.r })) : null,
+    sug: suggestFor(exId),
     sets: Array.from({ length: sets }, () => ({ w: "", r: "", done: false, drops: [] }))
   };
 }
@@ -1294,7 +1530,7 @@ function finishSession() {
   const kept = a.blocks.map(b => ({ ...b, exs: b.exs.map(e => ({ ...e, prev: undefined,
     sets: e.sets.filter(s => s.done) })) })).filter(b => b.exs.some(e => e.sets.length));
   const sets = kept.reduce((x,b) => x + b.exs.reduce((z,e) => z + e.sets.length, 0), 0);
-  const vol  = kept.reduce((x,b) => x + b.exs.reduce((z,e) => z + e.sets.reduce((q,s) =>
+  const vol  = kept.reduce((x,b) => x + b.exs.reduce((z,e) => kindOf(e.exId) !== "weight" ? z : z + e.sets.reduce((q,s) =>
     q + num(s.w) * num(s.r) + (s.drops || []).reduce((k,d) => k + num(d.w) * num(d.r), 0), 0), 0), 0);
   const dur = Date.now() - a.start;
   let h = `<h2>Workout done</h2><div class="sh-sub">${esc(a.name)} · ${fmtDate(a.date)}</div>
@@ -1360,7 +1596,7 @@ const A = {
       else if (last) stopRest();
     }
     /* beat your own record and you should hear about it */
-    if (s.done && !b.warm && e.best > 0 && num(s.w) > e.best) {
+    if (s.done && !b.warm && kindOf(e.exId) === "weight" && e.best > 0 && num(s.w) > e.best) {
       e.pb = true; e.best = num(s.w);
       toast("New best on " + exName(e.exId) + " — " + kg(num(s.w)) + " kg.");
     }
@@ -1368,6 +1604,23 @@ const A = {
     if (blockDone(b) && !b.warm) setTimeout(() => askEffortsFor(+d.b), 260);
   },
   warmup(){ askWarmup(); },
+  applySug(d){
+    const e = DB.active.blocks[+d.b].exs[+d.e], g = e.sug;
+    if (!g) return;
+    /* fill only sets that matched the top weight last time — a lighter ramp
+       set keeps its own pattern (the placeholder still shows it) */
+    e.sets.forEach((s, si) => {
+      if (s.done || s.w !== "") return;
+      const p = e.prev && e.prev[si];
+      if (p && num(p.w) > 0 && num(p.w) < g.ref.w) return;
+      s.w = String(g.w);
+    });
+    e.sugUsed = true;
+    save(); render();
+    toast(g.kind === "up" ? "Loaded — go take it." :
+          g.kind === "reps" ? "Same weight — go for " + g.r + "." :
+          "Repeat " + kg(g.w) + " × " + g.ref.r + " and own it.");
+  },
   bump(d){
     const e = DB.active.blocks[+d.b].exs[+d.e], s = e.sets[+d.s], p = e.prev && e.prev[+d.s];
     const from = s[d.f] === "" ? (p ? num(p[d.f]) : 0) : num(s[d.f]);
@@ -1506,6 +1759,30 @@ const A = {
   confYes(){ const c = CONFIRM; CONFIRM = null; c && c.yes && c.yes(); },
   confNo(){ const c = CONFIRM; CONFIRM = null; closeSheet(); c && c.no && c.no(); },
 
+  /* ---- sleep ---- */
+  logSleep(){
+    const cur = sleepOf(todayKey()) || {};
+    openSheet(`<h2>Last night</h2>
+      <div class="sh-sub">Hours asleep, and — if you wear a watch — the sleep score it gave you this morning.</div>
+      <div class="field"><label>Hours</label>
+        <div class="row" style="gap:9px;flex-wrap:wrap;margin-bottom:10px">
+          ${[5,6,6.5,7,7.5,8,9].map(v => `<button class="chip ${cur.h === v ? "on" : ""}" data-a="slpQuick" data-v="${v}"
+            style="padding:11px 15px;font-size:15px">${fmtH(v)}</button>`).join("")}</div>
+        <input class="inp" id="slph" inputmode="decimal" value="${cur.h ?? ""}" placeholder="e.g. 7.5"></div>
+      <div class="field"><label>Watch sleep score — optional</label>
+        <input class="inp" id="slps" inputmode="numeric" value="${cur.s ?? ""}" placeholder="0–100"></div>
+      <button class="btn" data-a="slpSave">Save</button>
+      ${cur.h ? `<button class="btn ghost" data-a="slpDel" style="margin-top:8px">Remove today’s entry</button>` : ""}`);
+  },
+  slpQuick(d){ const i = $("#slph"); if (i) i.value = d.v; },
+  slpSave(){
+    const h = num($("#slph").value), s = Math.round(num($("#slps").value));
+    if (!h || h < 0) return toast("How many hours did you sleep?");
+    DB.sleep[todayKey()] = { h: Math.min(24, h), ...(s > 0 ? { s: Math.min(100, s) } : {}) };
+    save(true); closeSheet(); render();
+  },
+  slpDel(){ delete DB.sleep[todayKey()]; save(true); closeSheet(); render(); },
+
   /* ---- rest bar ---- */
   "rest+"(){ if (REST) { REST.end += 15000; REST.total += 15; REST.fired = false; REST.warned = false; drawRest(); } },
   "rest-"(){ if (REST) { REST.end -= 15000; drawRest(); } },
@@ -1522,8 +1799,9 @@ const A = {
         ${cats.map(c => `<option value="${c.id}" ${c.id === e.catId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
       <div class="field"><label>Default rest (seconds)</label><input class="inp" id="exr" inputmode="numeric" value="${e.rest}"></div>
       <div class="field"><label>Type</label><select class="inp" id="exk">
-        <option value="weight" ${e.kind !== "cardio" ? "selected" : ""}>Weight × reps</option>
-        <option value="cardio" ${e.kind === "cardio" ? "selected" : ""}>Cardio (minutes × level)</option></select></div>
+        <option value="weight" ${e.kind !== "cardio" && e.kind !== "distance" ? "selected" : ""}>Weight × reps</option>
+        <option value="cardio" ${e.kind === "cardio" ? "selected" : ""}>Cardio (minutes × level)</option>
+        <option value="distance" ${e.kind === "distance" ? "selected" : ""}>Run / swim (minutes × km)</option></select></div>
       <div class="field"><label>Note / machine settings</label><textarea class="inp" id="exnote" placeholder="Seat 4, pin 3, wide grip…">${esc(e.note || "")}</textarea></div>
       <button class="btn" data-a="saveEx" data-id="${e.id}">Save</button>
       ${d.id ? `<button class="btn danger" data-a="delEx" data-id="${e.id}" style="margin-top:8px">Delete exercise</button>` : ""}`);
@@ -1619,6 +1897,7 @@ const A = {
 
   /* ---- progress ---- */
   pickProgEx(){ pickExercise("Show progress for", false, id => { S.progEx = id; closeSheet(); render(); }); },
+  recOpen(d){ S.progEx = d.id; S.progTab = "exercise"; S.month = null; render(); },
   mprev(){ const M = monthRef(); if (M.m === 0) { M.y--; M.m = 11; } else M.m--; render(); },
   mnext(){ const M = monthRef(); if (M.m === 11) { M.y++; M.m = 0; } else M.m++; render(); },
   viewSession(d){
@@ -1706,7 +1985,7 @@ const A = {
       "Puts everything back to right after " + (m.name ? "“" + m.name + "”" : "your last workout") + " on " + fmtDate(m.date) +
       " — " + cnt + " workout" + (cnt !== 1 ? "s" : "") + ". Anything changed since is replaced.",
       "Restore that point",
-      () => { DB = m.data; DB.prefs ||= { rest:90, sound:true, screenOn:true }; save(true); syncWake();
+      () => { DB = m.data; DB.prefs ||= { rest:90, sound:true, screenOn:true }; DB.sleep ||= {}; save(true); syncWake();
               closeSheet(); S.tab = "train"; render(); toast("Restored to your last workout’s backup."); },
       () => A.settings());
   },
@@ -1750,7 +2029,7 @@ const A = {
         } catch (e) { return toast("That file isn’t a valid Gym backup."); }
         confirmSheet("Restore this backup?", (d.sessions.length) + " workouts from the file replace everything currently on this device.",
           "Replace my data",
-          () => { DB = d; DB.prefs ||= { rest:90, sound:true, screenOn:true }; save(true); closeSheet(); render(); toast("Backup restored."); },
+          () => { DB = d; DB.prefs ||= { rest:90, sound:true, screenOn:true }; DB.sleep ||= {}; save(true); closeSheet(); render(); toast("Backup restored."); },
           () => A.settings());
       };
       r.readAsText(file);
