@@ -668,6 +668,7 @@ function vTrain() {
       <div class="tiny muted" style="margin-top:2px">${sl
         ? (goodNight(sl) ? "Recovered — a good day to push." : "Short night — go easier on yourself today.")
         : "Hours, plus the score from your watch."}</div></div>
+    ${sl ? "" : `<button class="chip" data-a="healthQuick" style="padding:10px 14px;font-size:13px">Health ⤓</button>`}
     <button class="chip ${sl ? "" : "on"}" data-a="logSleep" style="padding:10px 14px;font-size:13px">${sl ? "Edit ✎" : "Log it"}</button></div>`;
 
   h += `<button class="btn" data-a="startPick" style="margin-bottom:10px">Start a workout</button>`;
@@ -1829,6 +1830,22 @@ const A = {
   confNo(){ const c = CONFIRM; CONFIRM = null; closeSheet(); c && c.no && c.no(); },
 
   /* ---- Apple Health import ---- */
+  /* one-tap path from the Train card: whatever Health data is sitting on the
+     clipboard — nights of sleep and workouts alike — lands straight in the
+     log, no preview. The Settings flow keeps the preview for bulk imports. */
+  async healthQuick(){
+    let txt = "";
+    try { txt = await navigator.clipboard.readText(); } catch (e) {}
+    const p = txt && txt.trim() ? parseHealth(txt) : null;
+    if (!p || (!p.found.length && !p.sleep.length)) return A.healthPaste();
+    HIMP = { w: p.found.map(w => ({ ...w, dupe: healthDupe(w) })),
+             s: p.sleep.map(x => ({ ...x, dupe: !!sleepOf(x.date) })) };
+    if (!HIMP.w.some(x => !x.dupe) && !HIMP.s.some(x => !x.dupe)) {
+      HIMP = null;
+      return toast("That’s Health data, but it’s all in the log already.");
+    }
+    A.healthDo();
+  },
   async healthImport(){
     let txt = "";
     try { txt = await navigator.clipboard.readText(); } catch (e) {}
