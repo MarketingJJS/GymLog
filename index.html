@@ -519,6 +519,55 @@ function plateauOf(exId) {
   return { weeks: Math.max(1, Math.round(dayDiff(since) / 7)), since, peak: max };
 }
 
+/* ---------- Apple Health import ----------
+   HealthKit is out of reach for a web app, but any workout list copied as
+   text (e.g. the WorkoutCopy app) can be pasted in. One workout per line;
+   we fish out a date, a duration, a distance and an activity name, and keep
+   only runs, swims and rides — the gym work is logged here already. */
+function healthKindOf(name) {
+  const s = (name || "").toLowerCase();
+  if (/run|corrida|jog/.test(s)) return "Running";
+  if (/swim|nata/.test(s)) return "Swimming";
+  if (/cycl|cicli|bicic|bike|ride/.test(s)) return "Cycling";
+  return null;
+}
+function parseHealth(text) {
+  const found = [], skipped = [];
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.trim(); if (!line) continue;
+    /* "5,21" is a decimal, "Run,03/09" is a separator — settle it up front */
+    const parts = line.replace(/(\d),(\d)/g, "$1.$2").split(/[\t;|,]/).map(s => s.trim()).filter(Boolean);
+    let date = null, min = 0, km = 0, label = "";
+    for (const p of parts) {
+      const low = p.toLowerCase(); let m;
+      if ((m = low.match(/(\d{4})-(\d{1,2})-(\d{1,2})/)))
+        date = m[1] + "-" + m[2].padStart(2, "0") + "-" + m[3].padStart(2, "0");
+      else if ((m = low.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/)))   /* dd/mm/yyyy */
+        date = m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0");
+      else if ((m = low.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/)))
+        min = m[3] != null ? (+m[1]) * 60 + (+m[2]) + (+m[3]) / 60 : (+m[1]) + (+m[2]) / 60;
+      else if (low.includes("cal")) continue;
+      else if ((m = low.match(/([\d.,]+)\s*km/))) km = num(m[1]);
+      else if ((m = low.match(/([\d.,]+)\s*mi\b/))) km = num(m[1]) * 1.609;
+      else if ((m = low.match(/([\d.,]+)\s*min/))) min = num(m[1]);
+      else if (/^[\d.,]+$/.test(low)) {
+        const v = num(low);
+        if (!min && v > 0 && v <= 600) min = v;
+        else if (!km && v > 0 && v < 100) km = v;
+      }
+      else if (!label && /[a-zà-ú]/i.test(p)) label = p;
+    }
+    const name = healthKindOf(label);
+    if (!date || !name || !(min > 0)) { skipped.push(line); continue; }
+    found.push({ date, name, min: Math.round(min * 10) / 10, km: Math.round(km * 100) / 100 });
+  }
+  return { found, skipped };
+}
+function healthDupe(w) {
+  const e = DB.ex.find(x => x.name === w.name);
+  return !!e && DB.sessions.some(s => s.date === w.date && s.blocks.some(b => b.exs.some(x => x.exId === e.id)));
+}
+
 /* ---------- sleep ----------
    One entry per morning: hours asleep, plus the watch's sleep score if the
    lifter has one. Typed in by hand — the browser cannot read HealthKit. */
@@ -1199,7 +1248,7 @@ function vHistory() {
 /* ==========================================================================
    MODAL
    ========================================================================== */
-let modalCb = null;
+let modalCb = null, HIMP = null;
 function openSheet(html, cb) { $("#sheet").innerHTML = `<div class="grab"></div>` + html; $("#modal").classList.add("on"); modalCb = cb || null; }
 function closeSheet() { $("#modal").classList.remove("on"); $("#sheet").innerHTML = ""; modalCb = null; }
 $("#modal").addEventListener("click", e => { if (e.target.id === "modal") closeSheet(); });
@@ -1759,6 +1808,60 @@ const A = {
   confYes(){ const c = CONFIRM; CONFIRM = null; c && c.yes && c.yes(); },
   confNo(){ const c = CONFIRM; CONFIRM = null; closeSheet(); c && c.no && c.no(); },
 
+  /* ---- Apple Health import ---- */
+  async healthImport(){
+    let txt = "";
+    try { txt = await navigator.clipboard.readText(); } catch (e) {}
+    if (txt && txt.trim() && parseHealth(txt).found.length) A.healthPreview({ txt });
+    else A.healthPaste();
+  },
+  healthPaste(){
+    openSheet(`<h2>Import workouts</h2>
+      <div class="sh-sub">Copy your workouts as text on the iPhone (the free WorkoutCopy app does this straight from Apple Health), then paste here — one workout per line. Runs, swims and rides are kept.</div>
+      <textarea class="inp" id="himp" style="min-height:130px" placeholder="Running&#9;03/09/2026&#9;32:10&#9;5,2 km"></textarea>
+      <button class="btn" data-a="healthGo" style="margin-top:14px">Preview</button>`);
+    setTimeout(() => { const t = $("#himp"); if (t) t.focus(); }, 60);
+  },
+  healthGo(){ const t = $("#himp"); A.healthPreview({ txt: t ? t.value : "" }); },
+  healthPreview(d){
+    const { found, skipped } = parseHealth(d.txt);
+    if (!found.length) { A.healthPaste(); return toast("Couldn’t read a workout in that text."); }
+    HIMP = found.map(w => ({ ...w, dupe: healthDupe(w) }));
+    const fresh = HIMP.filter(w => !w.dupe).length;
+    let h = `<h2>Found ${found.length} workout${found.length !== 1 ? "s" : ""}</h2>
+      <div class="sh-sub">${skipped.length ? skipped.length + " line" + (skipped.length !== 1 ? "s" : "") + " ignored — only runs, swims and rides come in." : "Ready to land in your log."}</div>`;
+    HIMP.forEach(w => {
+      const p = paceStr(w.min, w.km);
+      h += `<div class="pickrow"><div class="grow"><div style="font-weight:600">${esc(w.name)} · ${fmtDate(w.date)}</div>
+        <div class="tiny muted">${kg(w.min)} min${w.km ? " · " + kg(w.km) + " km" : ""}${p ? " · " + p : ""}${w.dupe ? " · already logged" : ""}</div></div></div>`;
+    });
+    h += fresh
+      ? `<button class="btn" data-a="healthDo" style="margin-top:16px">Import ${fresh}</button>`
+      : `<div class="card small muted" style="margin-top:14px">Everything here is already in the log.</div>`;
+    h += `<button class="btn ghost" data-a="closeSheet" style="margin-top:8px">Cancel</button>`;
+    openSheet(h);
+  },
+  healthDo(){
+    if (!HIMP) return;
+    let n = 0;
+    for (const w of HIMP) {
+      if (w.dupe) continue;
+      let e = DB.ex.find(x => x.name === w.name);
+      if (!e) {
+        const c = DB.cats.find(x => x.name === "Cardio") || DB.cats[0];
+        e = { id: uid(), name: w.name, catId: c ? c.id : null, rest: 0, kind: "distance", note: "" };
+        DB.ex.push(e);
+      }
+      DB.sessions.push({ id: uid(), name: w.name, planId: null, date: w.date, dur: Math.round(w.min * 60000),
+        nutrition: null, src: "health", blocks: [{ type: "single", mode: "normal", rest: 0, warm: false,
+          exs: [{ exId: e.id, effort: null, note: "", sets: [{ w: w.min, r: w.km, drops: [] }] }] }] });
+      n++;
+    }
+    HIMP = null;
+    save(true); closeSheet(); render();
+    toast("Imported " + n + " workout" + (n !== 1 ? "s" : "") + " from Apple Health.");
+  },
+
   /* ---- sleep ---- */
   logSleep(){
     const cur = sleepOf(todayKey()) || {};
@@ -1969,6 +2072,9 @@ const A = {
           : "Starts after your first finished workout. Overwrites itself each time, so it never clutters anything."}</span></div></div>
         ${m ? `<button class="btn ghost" data-a="restoreAuto" style="margin-top:12px">Undo to that point</button>` : ""}
         <div class="tiny muted" style="margin-top:9px">A rolling restore point on this phone — undoes an accidental erase or a bad edit. It cannot help if the phone itself is lost or wiped.</div></div>`; })()}
+      <div class="sec">Apple Health</div>
+      <button class="btn ghost2" data-a="healthImport">Import workouts…</button>
+      <div class="tiny muted" style="margin:10px 2px 0">Copy your Apple Watch workouts to the clipboard on the iPhone (the free WorkoutCopy app does it in one tap), then import here. Runs, swims and rides land as sessions — no retyping.</div>
       <div class="sec">Off-device backup</div>
       <button class="btn ghost2" data-a="export">Download backup file</button>
       <button class="btn ghost" data-a="copyBackup" style="margin-top:8px">Copy backup to clipboard</button>

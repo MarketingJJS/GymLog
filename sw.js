@@ -2,7 +2,7 @@
    Network first, so an updated app lands as soon as there is signal;
    cache fallback, so the gym's dead spots don't matter.
    Only active when the app is served over HTTPS (or localhost). */
-const CACHE = "gym-v2";
+const CACHE = "gym-v3";
 const SHELL = ["./", "./index.html", "./icon.png"];
 
 self.addEventListener("install", e => {
