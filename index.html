@@ -532,11 +532,31 @@ function healthKindOf(name) {
   return null;
 }
 function parseHealth(text) {
-  const found = [], skipped = [];
+  const found = [], sleep = [], skipped = [], seenNight = {};
   for (const raw of String(text || "").split(/\r?\n/)) {
     const line = raw.trim(); if (!line) continue;
     /* "5,21" is a decimal, "Run,03/09" is a separator — settle it up front */
     const parts = line.replace(/(\d),(\d)/g, "$1.$2").split(/[\t;|,]/).map(s => s.trim()).filter(Boolean);
+    /* a night of sleep reads differently from a workout: X:YY is h:mm here */
+    if (parts.some(p => /sleep|sono|dormi|asleep|bed/i.test(p))) {
+      let date = null, hrs = 0;
+      for (const p of parts) {
+        const low = p.toLowerCase(); let m;
+        if ((m = low.match(/(\d{4})-(\d{1,2})-(\d{1,2})/)))
+          date = m[1] + "-" + m[2].padStart(2, "0") + "-" + m[3].padStart(2, "0");
+        else if ((m = low.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/)))
+          date = m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0");
+        else if ((m = low.match(/^(\d{1,2}):(\d{2})$/))) hrs = +m[1] + (+m[2]) / 60;
+        else if ((m = low.match(/(\d+(?:\.\d+)?)\s*h(?:ours?)?\s*(\d{1,2})?/))) hrs = num(m[1]) + (m[2] ? +m[2] / 60 : 0);
+        else if ((m = low.match(/([\d.]+)\s*min/))) hrs = num(m[1]) / 60;
+        else if (/^[\d.]+$/.test(low)) { const v = num(low); hrs = v <= 16 ? v : v / 60; }
+      }
+      if (date && hrs >= 1 && hrs <= 16 && !seenNight[date]) {
+        seenNight[date] = 1;
+        sleep.push({ date, h: Math.round(hrs * 100) / 100 });
+      } else if (!seenNight[date]) skipped.push(line);
+      continue;
+    }
     let date = null, min = 0, km = 0, label = "";
     for (const p of parts) {
       const low = p.toLowerCase(); let m;
@@ -561,7 +581,7 @@ function parseHealth(text) {
     if (!date || !name || !(min > 0)) { skipped.push(line); continue; }
     found.push({ date, name, min: Math.round(min * 10) / 10, km: Math.round(km * 100) / 100 });
   }
-  return { found, skipped };
+  return { found, sleep, skipped };
 }
 function healthDupe(w) {
   const e = DB.ex.find(x => x.name === w.name);
@@ -1812,28 +1832,37 @@ const A = {
   async healthImport(){
     let txt = "";
     try { txt = await navigator.clipboard.readText(); } catch (e) {}
-    if (txt && txt.trim() && parseHealth(txt).found.length) A.healthPreview({ txt });
+    const p = txt && txt.trim() ? parseHealth(txt) : null;
+    if (p && (p.found.length || p.sleep.length)) A.healthPreview({ txt });
     else A.healthPaste();
   },
   healthPaste(){
-    openSheet(`<h2>Import workouts</h2>
-      <div class="sh-sub">Copy your workouts as text on the iPhone (the free WorkoutCopy app does this straight from Apple Health), then paste here — one workout per line. Runs, swims and rides are kept.</div>
-      <textarea class="inp" id="himp" style="min-height:130px" placeholder="Running&#9;03/09/2026&#9;32:10&#9;5,2 km"></textarea>
+    openSheet(`<h2>Import from Health</h2>
+      <div class="sh-sub">Copy it as text on the iPhone — workouts with the free WorkoutCopy app, sleep with a one-line Shortcut — then paste here, one item per line. Runs, swims, rides and nights of sleep are kept.</div>
+      <textarea class="inp" id="himp" style="min-height:130px" placeholder="Running&#9;03/09/2026&#9;32:10&#9;5,2 km&#10;Sleep&#9;04/09/2026&#9;7:31"></textarea>
       <button class="btn" data-a="healthGo" style="margin-top:14px">Preview</button>`);
     setTimeout(() => { const t = $("#himp"); if (t) t.focus(); }, 60);
   },
   healthGo(){ const t = $("#himp"); A.healthPreview({ txt: t ? t.value : "" }); },
   healthPreview(d){
-    const { found, skipped } = parseHealth(d.txt);
-    if (!found.length) { A.healthPaste(); return toast("Couldn’t read a workout in that text."); }
-    HIMP = found.map(w => ({ ...w, dupe: healthDupe(w) }));
-    const fresh = HIMP.filter(w => !w.dupe).length;
-    let h = `<h2>Found ${found.length} workout${found.length !== 1 ? "s" : ""}</h2>
-      <div class="sh-sub">${skipped.length ? skipped.length + " line" + (skipped.length !== 1 ? "s" : "") + " ignored — only runs, swims and rides come in." : "Ready to land in your log."}</div>`;
-    HIMP.forEach(w => {
+    const { found, sleep, skipped } = parseHealth(d.txt);
+    if (!found.length && !sleep.length) { A.healthPaste(); return toast("Couldn’t read a workout or a night of sleep in that text."); }
+    HIMP = { w: found.map(w => ({ ...w, dupe: healthDupe(w) })),
+             s: sleep.map(x => ({ ...x, dupe: !!sleepOf(x.date) })) };
+    const fresh = HIMP.w.filter(x => !x.dupe).length + HIMP.s.filter(x => !x.dupe).length;
+    const what = [found.length ? found.length + " workout" + (found.length !== 1 ? "s" : "") : "",
+                  sleep.length ? sleep.length + " night" + (sleep.length !== 1 ? "s" : "") + " of sleep" : ""]
+                 .filter(Boolean).join(" and ");
+    let h = `<h2>Found ${what}</h2>
+      <div class="sh-sub">${skipped.length ? skipped.length + " line" + (skipped.length !== 1 ? "s" : "") + " ignored — walks and gym work stay out." : "Ready to land in your log."}</div>`;
+    HIMP.w.forEach(w => {
       const p = paceStr(w.min, w.km);
       h += `<div class="pickrow"><div class="grow"><div style="font-weight:600">${esc(w.name)} · ${fmtDate(w.date)}</div>
         <div class="tiny muted">${kg(w.min)} min${w.km ? " · " + kg(w.km) + " km" : ""}${p ? " · " + p : ""}${w.dupe ? " · already logged" : ""}</div></div></div>`;
+    });
+    HIMP.s.forEach(x => {
+      h += `<div class="pickrow"><div class="grow"><div style="font-weight:600">Sleep · ${fmtDate(x.date)}</div>
+        <div class="tiny muted">${fmtH(x.h)}${x.dupe ? " · already logged" : ""}</div></div></div>`;
     });
     h += fresh
       ? `<button class="btn" data-a="healthDo" style="margin-top:16px">Import ${fresh}</button>`
@@ -1843,8 +1872,8 @@ const A = {
   },
   healthDo(){
     if (!HIMP) return;
-    let n = 0;
-    for (const w of HIMP) {
+    let n = 0, ns = 0;
+    for (const w of HIMP.w) {
       if (w.dupe) continue;
       let e = DB.ex.find(x => x.name === w.name);
       if (!e) {
@@ -1857,9 +1886,12 @@ const A = {
           exs: [{ exId: e.id, effort: null, note: "", sets: [{ w: w.min, r: w.km, drops: [] }] }] }] });
       n++;
     }
+    for (const x of HIMP.s) { if (x.dupe) continue; DB.sleep[x.date] = { h: x.h }; ns++; }
     HIMP = null;
     save(true); closeSheet(); render();
-    toast("Imported " + n + " workout" + (n !== 1 ? "s" : "") + " from Apple Health.");
+    const bits = [n ? n + " workout" + (n !== 1 ? "s" : "") : "", ns ? ns + " night" + (ns !== 1 ? "s" : "") + " of sleep" : ""]
+      .filter(Boolean).join(" and ");
+    toast("Imported " + (bits || "nothing new") + ".");
   },
 
   /* ---- sleep ---- */
@@ -2073,8 +2105,8 @@ const A = {
         ${m ? `<button class="btn ghost" data-a="restoreAuto" style="margin-top:12px">Undo to that point</button>` : ""}
         <div class="tiny muted" style="margin-top:9px">A rolling restore point on this phone — undoes an accidental erase or a bad edit. It cannot help if the phone itself is lost or wiped.</div></div>`; })()}
       <div class="sec">Apple Health</div>
-      <button class="btn ghost2" data-a="healthImport">Import workouts…</button>
-      <div class="tiny muted" style="margin:10px 2px 0">Copy your Apple Watch workouts to the clipboard on the iPhone (the free WorkoutCopy app does it in one tap), then import here. Runs, swims and rides land as sessions — no retyping.</div>
+      <button class="btn ghost2" data-a="healthImport">Import workouts &amp; sleep…</button>
+      <div class="tiny muted" style="margin:10px 2px 0">Copy it to the clipboard on the iPhone — workouts with the free WorkoutCopy app, sleep with a small Shortcut — then import here. Runs, swims, rides and nights of sleep land in the log, no retyping.</div>
       <div class="sec">Off-device backup</div>
       <button class="btn ghost2" data-a="export">Download backup file</button>
       <button class="btn ghost" data-a="copyBackup" style="margin-top:8px">Copy backup to clipboard</button>
